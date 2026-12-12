@@ -167,7 +167,7 @@
 
 </details>
 
-## v2.5.5
+## v2.5.6
 
 <details>
 <summary><strong> 🐞 修复问题 </strong></summary>
