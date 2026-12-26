@@ -29,11 +29,6 @@ notifications:
   appQuit:
     title: Чыгар алдыннан
     body: Clash Meta чыгарга җыена.
-  updateReady:
-    title: Clash Meta Update
-    body: A new version (v{version}) has been downloaded and is ready to install.
-    installNow: Install Now
-    later: Later
 service:
   adminInstallPrompt: Clash Meta хезмәтен урнаштыру өчен администратор хокуклары кирәк.
   adminUninstallPrompt: Clash Meta хезмәтен бетерү өчен администратор хокуклары кирәк.

@@ -2,7 +2,7 @@ use super::{CoreManager, PROFILE_SELECTIONS_PENDING_COMMIT, RunningMode};
 use crate::core::notify::NoticeStatus;
 use crate::core::service::StageRequest;
 use crate::{
-    config::{Config, IProfiles, runtime::IRuntime},
+    config::{Config, IProfiles, mihomo_yaml, profiles::save_profiles, runtime::IRuntime},
     constants::timing,
     core::{
         handle,
@@ -14,15 +14,15 @@ use anyhow::{Result, anyhow};
 use clash_verge_draft::DraftTransaction;
 use clash_verge_logging::{Type, logging};
 use clash_verge_service_ipc::StageRuntimeOutcome;
-use scopeguard::defer;
-use smartstring::alias::String;
 use std::{
     collections::HashSet,
+    mem::DropGuard,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 use tauri_plugin_mihomo::Error as MihomoError;
+use tristr::alias::String;
 
 /// A staging result separated from the policy that acts on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +170,8 @@ impl CoreManager {
             }
         });
 
-        help::save_yaml(&runtime_path, &clash_config, Some("# Clash Meta Runtime")).await?;
+        let yaml = mihomo_yaml::serialize(clash_config)?;
+        help::save_yaml_str(&runtime_path, &yaml, Some("# Clash Meta Runtime")).await?;
         handle::Handle::notice(status, message);
         Ok(())
     }
@@ -191,9 +192,9 @@ impl CoreManager {
             logging!(debug, Type::Core, "Configuration update is already running");
             return Ok(ValidationOutcome::Busy);
         }
-        defer! {
+        let _config_update = DropGuard::new((), |()| {
             self.finish_config_update();
-        }
+        });
 
         if !force && !self.should_update_config() {
             logging!(debug, Type::Core, "Skipping config update due to debounce");
@@ -243,7 +244,7 @@ impl CoreManager {
             crate::config::profiles::restore_selected_nodes().await;
             return Ok(Err(outcome));
         }
-        match candidate.save_file().await {
+        match save_profiles(candidate).await {
             Ok(()) => {
                 tracing::Span::current().record("outcome", "committed");
                 Ok(Ok(guard))
@@ -314,9 +315,9 @@ impl CoreManager {
             logging!(debug, Type::Core, "Configuration update is already running");
             return Ok(ValidationOutcome::Busy);
         }
-        defer! {
+        let _config_update = DropGuard::new((), |()| {
             self.finish_config_update();
-        }
+        });
 
         let runtime = Config::runtime().await;
         let transaction = DraftTransaction::begin(vec![&runtime])?;

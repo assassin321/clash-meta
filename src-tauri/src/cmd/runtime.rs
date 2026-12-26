@@ -1,8 +1,12 @@
 use super::CmdResult;
-use crate::{cmd::StringifyErr as _, config::Config, core::CoreManager, utils::yaml_emitter};
+use crate::{
+    cmd::StringifyErr as _,
+    config::{Config, mihomo_yaml},
+    core::CoreManager,
+};
 use anyhow::{Context as _, anyhow};
-use smartstring::alias::String;
 use std::collections::HashMap;
+use tristr::alias::String;
 
 #[tauri::command]
 #[specta::specta]
@@ -24,7 +28,7 @@ pub async fn get_runtime_yaml() -> CmdResult<std::string::String> {
     let config = runtime.config.as_ref();
     config
         .ok_or_else(|| anyhow!("failed to parse config to yaml file"))
-        .and_then(|config| yaml_emitter::to_mihomo_config_string(config).context("failed to convert config to yaml"))
+        .and_then(|config| mihomo_yaml::serialize_for_export(config).context("failed to convert config to yaml"))
         .stringify_err()
 }
 
@@ -36,10 +40,7 @@ pub async fn get_runtime_logs() -> CmdResult<RuntimeLogs> {
 
 #[derive(serde::Serialize, specta::Type)]
 #[serde(transparent)]
-pub struct RuntimeLogs(
-    #[specta(type = HashMap<std::string::String, Vec<(std::string::String, std::string::String)>>)]
-    HashMap<String, Vec<(String, String)>>,
-);
+pub struct RuntimeLogs(HashMap<String, Vec<(String, String)>>);
 
 #[tauri::command]
 #[specta::specta]
@@ -90,7 +91,7 @@ pub async fn get_runtime_proxy_chain_config(
 
         config.insert("proxies".into(), proxies_chain);
 
-        yaml_emitter::to_mihomo_config_string(&config)
+        mihomo_yaml::serialize_for_export(&config)
             .context("YAML generation failed")
             .stringify_err()
     } else {

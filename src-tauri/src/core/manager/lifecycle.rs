@@ -6,11 +6,10 @@ use crate::core::proxy_control::{self, SysproxyFailure};
 use crate::core::service::{SERVICE_MANAGER, ServiceStatus};
 use anyhow::Result;
 use clash_verge_logging::{Type, logging};
-use scopeguard::defer;
-use smartstring::alias::String;
-use std::path::Path;
+use std::{mem::DropGuard, path::Path};
 #[cfg(target_os = "windows")]
 use tauri_plugin_clash_verge_sysinfo::is_current_app_handle_admin;
+use tristr::alias::String;
 
 #[cfg(any(target_os = "windows", test))]
 const fn should_wait_for_service(tun_enabled: bool, service_ready: bool, is_admin: bool) -> bool {
@@ -327,13 +326,6 @@ where
     start_sidecar().await
 }
 
-#[cfg(target_os = "windows")]
-enum HandoffOutcome {
-    NotReady,
-    Done,
-    Failed,
-}
-
 fn report_sidecar_failure(error: anyhow::Error, service_rejection: Option<&str>) -> anyhow::Error {
     let error = match service_rejection {
         Some(reason) => error.context(format!("Service core rejected: {reason}; Sidecar fallback failed")),
@@ -356,9 +348,9 @@ impl CoreManager {
         if !self.try_start_config_update() {
             anyhow::bail!("configuration update is already running");
         }
-        defer! {
+        let _config_update = DropGuard::new((), |()| {
             self.finish_config_update();
-        }
+        });
         self.start_core_during_config_update().await
     }
 
@@ -383,9 +375,9 @@ impl CoreManager {
                 service_rejection,
             ));
         }
-        defer! {
+        let _config_update = DropGuard::new((), |()| {
             self.finish_config_update();
-        }
+        });
         // Lock order is config then lifecycle. disable_tun_and_persist commits the shared Meta
         // draft without claiming it, so without this it can commit another transaction's staged patch.
         let config_write = Config::lock_config_write().await;
@@ -463,9 +455,9 @@ impl CoreManager {
         if !self.try_start_config_update() {
             anyhow::bail!("configuration update is already running");
         }
-        defer! {
+        let _config_update = DropGuard::new((), |()| {
             self.finish_config_update();
-        }
+        });
         // Lock order is config then lifecycle, for the unclaimed draft write below.
         let _config_write = Config::lock_config_write().await;
         let _life = self.lifecycle_lock.lock().await;
@@ -559,12 +551,13 @@ impl CoreManager {
         })?;
         #[cfg(target_os = "macos")]
         crate::utils::resolve::dns::sync_public_dns().await;
-        // At login the app usually beats the network. Leave the write to the network watcher
-        // rather than fail — only if the watcher is actually live; a user toggling while
-        // offline still fails fast.
+        // Only automatic restores can wait for the watcher; explicit requests must report failure.
         #[cfg(target_os = "macos")]
-        if crate::core::network_watch::is_armed()
-            && !crate::utils::resolve::is_resolve_done()
+        let defer_until_network = crate::core::network_watch::is_armed()
+            && crate::core::notification::what_was_asked()
+                == crate::core::notification::FailedOperation::SystemProxyRestore;
+        #[cfg(target_os = "macos")]
+        if defer_until_network
             && Config::verge()
                 .await
                 .latest_arc()
@@ -579,7 +572,20 @@ impl CoreManager {
             );
             return Ok(());
         }
+        #[cfg(not(target_os = "macos"))]
         proxy_control::apply().await?;
+        #[cfg(target_os = "macos")]
+        if let Err(error) = proxy_control::apply().await {
+            if defer_until_network && proxy_control::is_missing_network_service_failure(&error) {
+                logging!(
+                    debug,
+                    Type::Core,
+                    "network service disappeared; the system proxy waits for its return"
+                );
+                return Ok(());
+            }
+            return Err(error);
+        }
         if !expectation.is_valid(
             self.get_running_mode().as_ref(),
             self.current_core_readiness_generation(),
@@ -673,11 +679,6 @@ impl CoreManager {
             #[cfg(target_os = "macos")]
             crate::utils::resolve::dns::sync_public_dns().await;
             return result;
-        }
-
-        #[cfg(target_os = "windows")]
-        if matches!(*self.get_running_mode(), RunningMode::Sidecar) {
-            self.spawn_service_handoff_watcher().await;
         }
 
         result
@@ -781,9 +782,9 @@ impl CoreManager {
         if !self.try_start_config_update() {
             anyhow::bail!("configuration update is already running");
         }
-        defer! {
+        let _config_update = DropGuard::new((), |()| {
             self.finish_config_update();
-        }
+        });
         self.restart_core_during_config_update().await
     }
 
@@ -869,167 +870,6 @@ impl CoreManager {
         let attempts = (timing::SERVICE_WAIT_MAX.as_millis() / timing::SERVICE_WAIT_INTERVAL.as_millis()) as usize;
         let wait = crate::core::runstate::RUN_STATE.await_ready(attempts, timing::SERVICE_WAIT_INTERVAL);
         let _ = tokio::time::timeout(timing::SERVICE_WAIT_MAX, wait).await;
-    }
-
-    #[cfg(target_os = "windows")]
-    async fn spawn_service_handoff_watcher(&self) {
-        use crate::constants::timing;
-        use crate::process::AsyncHandler;
-        use std::sync::atomic::Ordering;
-        use std::time::Instant;
-
-        // An accepted Sidecar is the user's decision for this session, not a wait for the Service.
-        let needs_service = Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false)
-            && !crate::core::runstate::RUN_STATE.state().sidecar_allowed;
-        if !needs_service {
-            return;
-        }
-
-        if self.handoff_watcher_running.swap(true, Ordering::AcqRel) {
-            return;
-        }
-
-        logging!(
-            info,
-            Type::Core,
-            "service not ready at startup; sidecar active, watching for handoff"
-        );
-
-        AsyncHandler::spawn(|| async move {
-            let manager = Self::global();
-            let started = Instant::now();
-            use crate::utils::retry::{RetryError, RetryPolicy, retry};
-            let attempts = std::num::NonZeroUsize::MIN.saturating_add(
-                (timing::SERVICE_HANDOFF_WINDOW.as_millis() / timing::SERVICE_HANDOFF_INTERVAL.as_millis()) as usize,
-            );
-            let _ = retry(RetryPolicy::fixed(attempts, std::time::Duration::ZERO), |_| async {
-                if started.elapsed() >= timing::SERVICE_HANDOFF_WINDOW {
-                    logging!(
-                        info,
-                        Type::Core,
-                        "service handoff window elapsed; staying in sidecar mode"
-                    );
-                    return Ok(());
-                }
-                // The window is checked before waiting, including the final handoff attempt.
-                tokio::time::sleep(timing::SERVICE_HANDOFF_INTERVAL).await;
-                if !matches!(*manager.get_running_mode(), RunningMode::Sidecar) {
-                    return Ok(());
-                }
-                match manager.try_handoff_sidecar_to_service().await {
-                    HandoffOutcome::Done => Ok(()),
-                    HandoffOutcome::Failed => {
-                        logging!(warn, Type::Core, "handoff attempt failed; staying in sidecar mode");
-                        Ok(())
-                    }
-                    HandoffOutcome::NotReady => Err(RetryError::Retry(())),
-                }
-            })
-            .await;
-            manager.handoff_watcher_running.store(false, Ordering::Release);
-        });
-    }
-
-    #[cfg(target_os = "windows")]
-    async fn refresh_service_readiness_for_handoff() -> bool {
-        if SERVICE_MANAGER.confirm_ready().await.is_err() {
-            return false;
-        }
-        crate::core::runstate::RUN_STATE.state().service_usable()
-    }
-
-    #[cfg(target_os = "windows")]
-    #[tracing::instrument(skip_all, level = "debug", fields(outcome = tracing::field::Empty))]
-    async fn try_handoff_sidecar_to_service(&self) -> HandoffOutcome {
-        // Before probing: a probe reply records an observation, which clears sidecar_allowed.
-        if crate::core::runstate::RUN_STATE.state().sidecar_allowed {
-            return HandoffOutcome::Done;
-        }
-        if !Self::refresh_service_readiness_for_handoff().await {
-            return HandoffOutcome::NotReady;
-        }
-
-        if !self.try_start_config_update() {
-            return HandoffOutcome::NotReady;
-        }
-        defer! {
-            self.finish_config_update();
-        }
-
-        // Lock order is config then lifecycle.
-        let _life = self.lifecycle_lock.lock().await;
-
-        if !matches!(*self.get_running_mode(), RunningMode::Sidecar)
-            || !Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false)
-            || crate::core::runstate::RUN_STATE.state().sidecar_allowed
-        {
-            return HandoffOutcome::Done;
-        }
-
-        logging!(
-            info,
-            Type::Core,
-            "service became ready; handing off from sidecar to service"
-        );
-        if let Err(error) = self.stop_sidecar_after_proxy_clear().await {
-            logging!(
-                error,
-                Type::Core,
-                "failed to clear proxy before sidecar handoff: {error:#}"
-            );
-            return HandoffOutcome::Failed;
-        }
-
-        let service_result = run_ready_core_start_transition(
-            || self.start_core_by_service(),
-            || {
-                matches!(*self.get_running_mode(), RunningMode::Service)
-                    && self.current_core_readiness_generation().is_some()
-            },
-            || self.apply_proxy_after_start(),
-        )
-        .await;
-        let Err(service_error) = service_result else {
-            logging!(info, Type::Core, "handoff to service mode succeeded");
-            return HandoffOutcome::Done;
-        };
-
-        logging!(error, Type::Core, "handoff to service failed: {service_error:#}");
-        if let Err(cleanup_error) = self.controlled_stop_core_inner().await {
-            logging!(
-                error,
-                Type::Core,
-                "failed to stop service before sidecar fallback: {cleanup_error:#}"
-            );
-            return HandoffOutcome::Failed;
-        }
-
-        let sidecar_result = run_ready_core_start_transition(
-            || self.start_core_by_sidecar(),
-            || {
-                matches!(*self.get_running_mode(), RunningMode::Sidecar)
-                    && self.current_core_readiness_generation().is_some()
-            },
-            || self.apply_proxy_after_start(),
-        )
-        .await;
-        if let Err(sidecar_error) = sidecar_result {
-            logging!(error, Type::Core, "sidecar fallback failed: {sidecar_error:#}");
-            if let Err(cleanup_error) = self.rollback_failed_sidecar_transition().await {
-                logging!(
-                    error,
-                    Type::Core,
-                    "failed to clear proxy before sidecar rollback: {cleanup_error:#}"
-                );
-            }
-        } else {
-            logging!(
-                info,
-                Type::Core,
-                "sidecar fallback became ready and restored proxy state"
-            );
-        }
-        HandoffOutcome::Failed
     }
 }
 

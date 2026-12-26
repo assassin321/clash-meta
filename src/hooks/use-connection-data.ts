@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import { MihomoWebSocket } from 'tauri-plugin-mihomo-api'
+import { type ConnectionFrame, MihomoWebSocket } from 'tauri-plugin-mihomo-api'
 
 const MAX_CLOSED_CONNS_NUM = 500
 const CONNECTION_UPDATE_THROTTLE_MS = 500
@@ -39,7 +39,7 @@ const initConnSummaryData: ConnectionSummaryData = {
 let connectionData: ConnectionMonitorData = initConnData
 let connectionSummary: ConnectionSummaryData = initConnSummaryData
 let flushTimer: ReturnType<typeof setTimeout> | null = null
-let pendingMessageData: string | null = null
+let pendingMessageData: ConnectionFrame | null = null
 let lastFlushAt = 0
 
 const connectionListeners = new Set<ConnectionListener>()
@@ -144,31 +144,55 @@ const normalizeConnection = (
 }
 
 const mergeConnectionSnapshot = (
-  payload: IConnections,
+  payload: ConnectionFrame,
   previous: ConnectionMonitorData = initConnData,
 ): ConnectionMonitorData => {
   const nextConnections = payload.connections ?? []
   const previousActive = previous.activeConnections ?? []
   const previousClosed = previous.closedConnections ?? []
-  const previousActiveById = new Map<string, IConnectionsItem>()
+  const sameOrder =
+    nextConnections.length === previousActive.length &&
+    nextConnections.every(
+      (connection, i) => connection.id === previousActive[i].id,
+    )
+  let previousActiveById: Map<string, IConnectionsItem> | undefined
 
-  for (let i = 0; i < previousActive.length; i++) {
-    const previousConnection = previousActive[i]
-    previousActiveById.set(previousConnection.id, previousConnection)
+  if (!sameOrder) {
+    previousActiveById = new Map()
+    for (let i = 0; i < previousActive.length; i++) {
+      const previousConnection = previousActive[i]
+      previousActiveById.set(previousConnection.id, previousConnection)
+    }
   }
 
-  const activeConnections: IConnectionsItem[] = []
+  let activeConnections = sameOrder ? previousActive : []
   for (let i = 0; i < nextConnections.length; i++) {
     const connection = nextConnections[i]
-    const previousConnection = previousActiveById.get(connection.id)
-    if (previousConnection) previousActiveById.delete(connection.id)
-    activeConnections.push(normalizeConnection(connection, previousConnection))
+    const previousConnection = sameOrder
+      ? previousActive[i]
+      : previousActiveById?.get(connection.id)
+    previousActiveById?.delete(connection.id)
+    const normalized = normalizeConnection(connection, previousConnection)
+    if (activeConnections[i] === normalized) continue
+    if (activeConnections === previousActive) {
+      activeConnections = previousActive.slice()
+    }
+    activeConnections[i] = normalized
   }
 
-  if (previousActiveById.size === 0) {
+  const uploadTotal = payload.uploadTotal ?? 0
+  const downloadTotal = payload.downloadTotal ?? 0
+  if (!previousActiveById?.size) {
+    if (
+      activeConnections === previousActive &&
+      uploadTotal === previous.uploadTotal &&
+      downloadTotal === previous.downloadTotal
+    ) {
+      return previous
+    }
     return {
-      uploadTotal: payload.uploadTotal ?? 0,
-      downloadTotal: payload.downloadTotal ?? 0,
+      uploadTotal,
+      downloadTotal,
       activeConnections,
       closedConnections: previousClosed,
     }
@@ -198,8 +222,8 @@ const mergeConnectionSnapshot = (
   }
 
   return {
-    uploadTotal: payload.uploadTotal ?? 0,
-    downloadTotal: payload.downloadTotal ?? 0,
+    uploadTotal,
+    downloadTotal,
     activeConnections,
     closedConnections,
   }
@@ -213,25 +237,19 @@ const mergeConnectionSummary = (
 
 const flushPendingMessage = () => {
   flushTimer = null
-  const messageData = pendingMessageData
+  const payload = pendingMessageData
   pendingMessageData = null
-  if (!messageData || connectionListeners.size === 0) return
-
-  let payload: IConnections
-  try {
-    payload = JSON.parse(messageData) as IConnections
-  } catch (err) {
-    console.error('[Connections] Failed to parse websocket payload', err)
-    return
-  }
+  if (!payload || connectionListeners.size === 0) return
 
   lastFlushAt = Date.now()
 
-  connectionData = mergeConnectionSnapshot(payload, connectionData)
+  const nextData = mergeConnectionSnapshot(payload, connectionData)
+  if (nextData === connectionData) return
+  connectionData = nextData
   notifyConnectionListeners()
 }
 
-const enqueueConnectionMessage = (messageData: string) => {
+const enqueueConnectionMessage = (messageData: ConnectionFrame) => {
   pendingMessageData = messageData
   if (flushTimer) return
 
@@ -260,14 +278,14 @@ interface SocketSupervisor {
   stopIfIdle: () => void
 }
 
-const createSocketSupervisor = (options: {
+const createSocketSupervisor = <Frame extends object>(options: {
   listeners: Set<ConnectionListener>
-  connectSocket: () => Promise<MihomoWebSocket>
-  onText: (data: string) => void
+  connectSocket: () => Promise<MihomoWebSocket<Frame>>
+  onData: (data: Readonly<Frame>) => void
   closeLogLabel: string
   onIdle?: () => void
 }): SocketSupervisor => {
-  const { listeners, connectSocket, onText, closeLogLabel, onIdle } = options
+  const { listeners, connectSocket, onData, closeLogLabel, onIdle } = options
   const hasSubscribers = () => listeners.size > 0
   let socket: MihomoWebSocket | null = null
   let connecting = false
@@ -321,14 +339,12 @@ const createSocketSupervisor = (options: {
       }
       socket = connected
       connected.addListener((message) => {
-        if (socket !== connected) return
-        if (message.type !== 'Text') return
-        if (message.data.startsWith('Websocket error')) {
+        if (socket === connected) onData(message)
+      })
+      connected.addErrorListener((error) => {
+        if (socket === connected && error.startsWith('Websocket error')) {
           void reconnect()
-          return
         }
-
-        onText(message.data)
       })
     } catch {
       scheduleReconnect()
@@ -351,17 +367,8 @@ const createSocketSupervisor = (options: {
   }
 }
 
-const handleSummaryText = (messageData: string) => {
-  let payload: ConnectionSummaryPayload
-  try {
-    payload = JSON.parse(messageData) as ConnectionSummaryPayload
-  } catch (err) {
-    console.error(
-      '[Connections] Failed to parse connections count payload',
-      err,
-    )
-    return
-  }
+const handleSummary = (payload: ConnectionSummaryPayload) => {
+  if (connectionSummary.activeConnectionCount === (payload.count ?? 0)) return
 
   connectionSummary = mergeConnectionSummary(payload)
   notifySummaryListeners()
@@ -370,7 +377,7 @@ const handleSummaryText = (messageData: string) => {
 const connectionSupervisor = createSocketSupervisor({
   listeners: connectionListeners,
   connectSocket: () => MihomoWebSocket.connect_connections(),
-  onText: enqueueConnectionMessage,
+  onData: enqueueConnectionMessage,
   closeLogLabel: 'connection',
   onIdle: clearPendingMessage,
 })
@@ -378,7 +385,7 @@ const connectionSupervisor = createSocketSupervisor({
 const summarySupervisor = createSocketSupervisor({
   listeners: summaryListeners,
   connectSocket: () => MihomoWebSocket.connect_connections_count(),
-  onText: handleSummaryText,
+  onData: handleSummary,
   closeLogLabel: 'connections count',
 })
 

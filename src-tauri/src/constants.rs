@@ -14,6 +14,13 @@ pub mod network {
     }
 }
 
+pub mod sysproxy {
+    /// Single source of the macOS default bypass list; both proxy backends compose from it.
+    #[cfg(target_os = "macos")]
+    pub const MACOS_DEFAULT_BYPASS: &str =
+        "127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,localhost,*.local,*.crashlytics.com,<local>";
+}
+
 pub mod timing {
     use super::Duration;
 
@@ -35,12 +42,6 @@ pub mod timing {
     #[cfg(target_os = "windows")]
     pub const SERVICE_WAIT_INTERVAL: Duration = Duration::from_millis(200);
 
-    // 回退 sidecar 后继续等待服务就绪并尝试交接。
-    #[cfg(target_os = "windows")]
-    pub const SERVICE_HANDOFF_WINDOW: Duration = Duration::from_secs(120);
-    #[cfg(target_os = "windows")]
-    pub const SERVICE_HANDOFF_INTERVAL: Duration = Duration::from_secs(2);
-
     // 交接时等待 sidecar 释放 ext-controller 通道。
     #[cfg(target_os = "windows")]
     pub const SERVICE_START_RETRIES: usize = 5;
@@ -50,7 +51,7 @@ pub mod timing {
 
 pub mod profile {
     /// Floor, in minutes, for how often a profile may auto-update (24 hours).
-    pub const MIN_UPDATE_INTERVAL: u64 = 1440;
+    pub const MIN_UPDATE_INTERVAL: u64 = 360;
 }
 
 pub mod files {
@@ -64,19 +65,4 @@ pub mod tun {
     pub const DEFAULT_STACK: &str = "mips";
 
     pub const DNS_HIJACK: &[&str] = &["any:53"];
-
-    /// Saved dialog fields; `enable` belongs to the verge switch.
-    pub const GUI_KEYS: &[&str] = &[
-        "stack",
-        "device",
-        "auto-route",
-        "route-exclude-address",
-        #[cfg(target_os = "linux")]
-        "auto-redirect",
-        "auto-detect-interface",
-        "dns-hijack",
-        "dns-mode",
-        "strict-route",
-        "mtu",
-    ];
 }

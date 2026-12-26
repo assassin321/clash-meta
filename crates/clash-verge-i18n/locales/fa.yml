@@ -29,11 +29,6 @@ notifications:
   appQuit:
     title: در آستانه خروج
     body: Clash Meta در آستانه خروج است.
-  updateReady:
-    title: Clash Meta Update
-    body: A new version (v{version}) has been downloaded and is ready to install.
-    installNow: Install Now
-    later: Later
 service:
   adminInstallPrompt: نصب سرویس Clash Meta به دسترسی مدیر نیاز دارد.
   adminUninstallPrompt: حذف سرویس Clash Meta به دسترسی مدیر نیاز دارد.

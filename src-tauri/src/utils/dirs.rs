@@ -9,16 +9,16 @@ use std::{
 };
 use tauri::Manager as _;
 
-#[cfg(not(feature = "verge-dev"))]
+#[cfg(not(debug_assertions))]
 pub static APP_ID: &str = "io.github.assassin321.clash-meta";
-#[cfg(not(feature = "verge-dev"))]
+#[cfg(not(debug_assertions))]
 pub static BACKUP_DIR: &str = "clash-meta-backup";
 
 pub static PORTABLE_FLAG: OnceCell<bool> = OnceCell::new();
 
-#[cfg(feature = "verge-dev")]
+#[cfg(debug_assertions)]
 pub static APP_ID: &str = "io.github.assassin321.clash-meta.dev";
-#[cfg(feature = "verge-dev")]
+#[cfg(debug_assertions)]
 pub static BACKUP_DIR: &str = "clash-meta-backup-dev";
 
 pub static CLASH_CONFIG: &str = "config.yaml";
@@ -55,7 +55,7 @@ pub fn app_home_dir() -> Result<PathBuf> {
             .ok_or_else(|| anyhow::anyhow!("failed to get the portable app dir"))?;
         return Ok(PathBuf::from(app_dir).join(".config").join(APP_ID));
     }
-
+    
     ::dirs::data_dir()
         .map(|root| root.join(APP_ID))
         .ok_or_else(|| anyhow::anyhow!("Failed to get the app home directory"))
@@ -249,9 +249,9 @@ fn sidecar_ipc_path_for(
 
     let root = std::ffi::CStr::from_bytes_until_nul(&buffer)
         .map_err(|_| anyhow::anyhow!("macOS per-user temporary directory is not NUL-terminated"))?;
-    #[cfg(feature = "verge-dev")]
+    #[cfg(debug_assertions)]
     let filename = "clash-mihomo-dev.sock";
-    #[cfg(not(feature = "verge-dev"))]
+    #[cfg(not(debug_assertions))]
     let filename = "clash-mihomo.sock";
     let path = PathBuf::from(OsStr::from_bytes(root.to_bytes())).join(filename);
 
@@ -268,7 +268,7 @@ fn sidecar_ipc_path_for(
 
 #[cfg(windows)]
 fn sidecar_ipc_path_for(_app_root: &std::path::Path, identity: &clash_verge_service_ipc::OwnerIdentity) -> PathBuf {
-    PathBuf::from(sidecar_pipe_name(identity, cfg!(feature = "verge-dev")))
+    PathBuf::from(sidecar_pipe_name(identity, cfg!(debug_assertions)))
 }
 
 #[cfg(any(windows, test))]
@@ -315,9 +315,9 @@ mod ipc_tests {
 
         assert!(!path.starts_with(app_root));
         assert!(path.as_os_str().as_bytes().len() < 104);
-        #[cfg(feature = "verge-dev")]
+        #[cfg(debug_assertions)]
         assert_eq!(path.file_name(), Some(OsStr::new("clash-mihomo-dev.sock")));
-        #[cfg(not(feature = "verge-dev"))]
+        #[cfg(not(debug_assertions))]
         assert_eq!(path.file_name(), Some(OsStr::new("clash-mihomo.sock")));
         assert_eq!(path, sidecar_ipc_path_for(Path::new("/different/root"), &identity)?);
         assert!(path.parent().is_some_and(Path::is_dir));
@@ -342,7 +342,7 @@ mod ipc_tests {
             path,
             Path::new(&format!(
                 r"\\.\pipe\clash-mihomo-sidecar-{}-{}",
-                if cfg!(feature = "verge-dev") { "dev" } else { "release" },
+                if cfg!(debug_assertions) { "dev" } else { "release" },
                 clash_verge_service_ipc::owner_key(&identity)
             ))
         );

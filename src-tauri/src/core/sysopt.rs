@@ -6,18 +6,14 @@ use crate::{
 };
 use anyhow::Result;
 use clash_verge_logging::{Type, logging};
-use parking_lot::RwLock;
-use scopeguard::defer;
-use smartstring::alias::String;
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    mem::DropGuard,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use sysproxy::{Autoproxy, GuardMonitor, GuardType, Sysproxy};
 use tokio::sync::Mutex as TokioMutex;
+use tristr::alias::String;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProxyApplyStep {
@@ -241,21 +237,18 @@ async fn current_os_proxy_state(sys: Sysproxy, auto: Autoproxy) -> OsProxyState 
 }
 
 pub(crate) struct Sysopt {
-    update_lock: TokioMutex<()>,
-    guard_operation_lock: TokioMutex<()>,
+    // Owns the proxy target pair; every reader and writer goes through this lock.
+    proxy_state_lock: TokioMutex<(Sysproxy, Autoproxy)>,
     reset_sysproxy: AtomicBool,
-    inner_proxy: Arc<RwLock<(Sysproxy, Autoproxy)>>,
-    guard: Arc<RwLock<GuardMonitor>>,
+    guard: TokioMutex<GuardMonitor>,
 }
 
 impl Default for Sysopt {
     fn default() -> Self {
         Self {
-            update_lock: TokioMutex::new(()),
-            guard_operation_lock: TokioMutex::new(()),
+            proxy_state_lock: TokioMutex::new((Sysproxy::default(), Autoproxy::default())),
             reset_sysproxy: AtomicBool::new(false),
-            inner_proxy: Arc::new(RwLock::new((Sysproxy::default(), Autoproxy::default()))),
-            guard: Arc::new(RwLock::new(GuardMonitor::new(GuardType::None, Duration::from_secs(30)))),
+            guard: TokioMutex::new(GuardMonitor::new(GuardType::None, Duration::from_secs(30))),
         }
     }
 }
@@ -269,10 +262,9 @@ static DEFAULT_BYPASS: &str = "localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 static BYPASS_SEPARATOR: &str = ",";
 #[cfg(target_os = "macos")]
-static DEFAULT_BYPASS: &str =
-    "127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,localhost,*.local,*.crashlytics.com,<local>";
+static DEFAULT_BYPASS: &str = crate::constants::sysproxy::MACOS_DEFAULT_BYPASS;
 
-fn format_bypass(use_default: bool, custom_bypass: &str) -> String {
+pub(super) fn format_bypass(use_default: bool, custom_bypass: &str) -> String {
     if custom_bypass.is_empty() {
         DEFAULT_BYPASS.into()
     } else if use_default {
@@ -297,14 +289,9 @@ impl Sysopt {
         Self::default()
     }
 
-    fn access_guard(&self) -> Arc<RwLock<GuardMonitor>> {
-        Arc::clone(&self.guard)
-    }
-
     /// Stop the guard and return whether it drained.
-    async fn stop_proxy_guard_locked(&self) -> bool {
-        // Drop the parking_lot read guard before awaiting.
-        let idle = self.access_guard().read().shutdown();
+    async fn drain_guard(guard: &GuardMonitor) -> bool {
+        let idle = guard.shutdown();
         let drained = idle.wait_timeout(GUARD_DRAIN_TIMEOUT).await;
         if !drained {
             logging!(
@@ -318,23 +305,23 @@ impl Sysopt {
 
     /// Stop the guard before handing OS proxy ownership elsewhere.
     pub(super) async fn stop_proxy_guard(&self) -> bool {
-        let _operation = self.guard_operation_lock.lock().await;
-        self.stop_proxy_guard_locked().await
+        let guard = self.guard.lock().await;
+        Self::drain_guard(&guard).await
     }
 
     /// Reconcile guard state with configuration and report success.
     pub(super) async fn refresh_guard(&self) -> bool {
         logging!(info, Type::Core, "Refreshing system proxy guard...");
         let verge = Config::verge().await.latest_arc();
-        let _operation = self.guard_operation_lock.lock().await;
+        let mut guard = self.guard.lock().await;
         if !verge.enable_system_proxy.unwrap_or_default() {
             logging!(info, Type::Core, "System proxy is disabled.");
-            let _drained = self.stop_proxy_guard_locked().await;
+            let _drained = Self::drain_guard(&guard).await;
             return true;
         }
         if !verge.enable_proxy_guard.unwrap_or_default() {
             logging!(info, Type::Core, "System proxy guard is disabled.");
-            let _drained = self.stop_proxy_guard_locked().await;
+            let _drained = Self::drain_guard(&guard).await;
             return true;
         }
         logging!(
@@ -343,52 +330,27 @@ impl Sysopt {
             "Updating system proxy with duration: {} seconds",
             verge.proxy_guard_duration.unwrap_or(30)
         );
-        {
-            let guard = self.access_guard();
-            guard
-                .write()
-                .set_interval(Duration::from_secs(verge.proxy_guard_duration.unwrap_or(30)));
-        }
+        guard.set_interval(Duration::from_secs(verge.proxy_guard_duration.unwrap_or(30)));
         logging!(info, Type::Core, "Starting system proxy guard...");
-        {
-            let guard = self.access_guard();
-            if !guard.read().start() {
-                logging!(
-                    warn,
-                    Type::Core,
-                    "the system proxy guard refused to start; a previous run has not finished"
-                );
-            }
+        if !guard.start() {
+            logging!(
+                warn,
+                Type::Core,
+                "the system proxy guard refused to start; a previous run has not finished"
+            );
         }
-        while self.access_guard().read().get_state().is_pendding() {
-            tokio::task::yield_now().await;
+        while guard.get_state().is_pendding() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         // `start()` false may also mean a guard was already running.
-        !self.access_guard().read().get_state().is_stopped()
-    }
-
-    /// Recover OS and guard state after a failed write.
-    async fn recover_from_failed_write(
-        &self,
-        error: anyhow::Error,
-        earlier_step_completed: bool,
-        guard_was_running: bool,
-        off: (Sysproxy, Autoproxy),
-    ) -> anyhow::Error {
-        recover_from_failed_write(
-            error,
-            earlier_step_completed,
-            |state| self.recover_guard_after_failure(state, guard_was_running),
-            || disable_all_proxies(off.0, off.1),
-        )
-        .await
+        !guard.get_state().is_stopped()
     }
 
     /// Reconcile the guard with the authoritative state.
-    fn recover_guard_after_failure(&self, state: AuthoritativeState, was_running: bool) {
+    fn recover_guard_after_failure(guard: &mut GuardMonitor, state: AuthoritativeState, was_running: bool) {
         match state {
             AuthoritativeState::Unchanged if was_running => {
-                let restarted = self.access_guard().read().start();
+                let restarted = guard.start();
                 if !restarted {
                     logging!(
                         warn,
@@ -399,7 +361,7 @@ impl Sysopt {
             }
             AuthoritativeState::Unchanged => {}
             AuthoritativeState::Unknown => {
-                self.access_guard().write().set_guard_type(GuardType::None);
+                guard.set_guard_type(GuardType::None);
             }
         }
     }
@@ -409,18 +371,21 @@ impl Sysopt {
     /// configuration instead of a partially-applied one (e.g. SOCKS already
     /// disabled but HTTP still enabled mid-transition).
     pub(crate) async fn wait_idle(&self) {
-        let _ = self.update_lock.lock().await;
+        let _ = self.proxy_state_lock.lock().await;
     }
 
     /// init the sysproxy
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the proxy state lock must stay held until the OS write finishes; wait_idle relies on it"
+    )]
     pub(super) async fn update_sysproxy(&self) -> Result<()> {
-        let _lock = self.update_lock.lock().await;
+        let mut proxy_state = self.proxy_state_lock.lock().await;
         let verge = Config::verge().await.latest_arc();
         // Configured, not live: this runs while the Core is being started or restarted, and
         // asking a Core that is not up yet would only fall back here anyway.
         let port = MixedPort::desired().await;
         let pac_port = server::embedded_server_port()?;
-        // 先 await, 避免持有锁导致的 Send 问题
         let bypass = get_bypass().await;
 
         let (sys_enable, pac_enable, proxy_host, proxy_guard) = (
@@ -431,7 +396,7 @@ impl Sysopt {
         );
 
         let (sys, auto, guard_type) = {
-            let (sys, auto) = &mut *self.inner_proxy.write();
+            let (sys, auto) = &mut *proxy_state;
             sys.host = proxy_host.into();
             sys.port = port;
             sys.bypass = bypass.into();
@@ -464,11 +429,11 @@ impl Sysopt {
             (sys.clone(), auto.clone(), guard_type)
         };
 
-        let _guard_operation = self.guard_operation_lock.lock().await;
+        let mut guard = self.guard.lock().await;
 
         // Drain the guard before any OS read or write.
-        let guard_was_running = !self.access_guard().read().get_state().is_stopped();
-        let idle = self.access_guard().read().shutdown();
+        let guard_was_running = !guard.get_state().is_stopped();
+        let idle = guard.shutdown();
         let drained = idle.wait_timeout(GUARD_DRAIN_TIMEOUT).await;
 
         // A slow guard does not stop the write, but it does make the OS read untrustworthy.
@@ -476,7 +441,7 @@ impl Sysopt {
             && drained
             && current_os_proxy_state(sys.clone(), auto.clone()).await == OsProxyState::AlreadyApplied
         {
-            self.access_guard().write().set_guard_type(guard_type);
+            guard.set_guard_type(guard_type);
             return Ok(());
         }
 
@@ -507,27 +472,32 @@ impl Sysopt {
         })
         .await;
 
-        match applied {
-            Ok(Ok(())) => {}
-            Ok(Err((earlier_step_completed, error))) => {
-                return Err(self
-                    .recover_from_failed_write(error, earlier_step_completed, guard_was_running, compensation)
-                    .await);
+        let (earlier_step_completed, error) = match applied {
+            Ok(Ok(())) => {
+                guard.set_guard_type(guard_type);
+                return Ok(());
             }
-            Err(join_error) => {
-                let error = anyhow::Error::from(join_error).context("the system proxy write task did not finish");
-                return Err(self
-                    .recover_from_failed_write(error, false, guard_was_running, compensation)
-                    .await);
-            }
-        }
+            Ok(Err(failure)) => failure,
+            Err(error) => (
+                false,
+                anyhow::Error::from(error).context("the system proxy write task did not finish"),
+            ),
+        };
 
-        // Never point the guard at a target that failed to reach the OS.
-        self.access_guard().write().set_guard_type(guard_type);
-        Ok(())
+        Err(recover_from_failed_write(
+            error,
+            earlier_step_completed,
+            |state| Self::recover_guard_after_failure(&mut guard, state, guard_was_running),
+            || disable_all_proxies(compensation.0, compensation.1),
+        )
+        .await)
     }
 
     /// reset the sysproxy
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the proxy state lock must stay held until the disable finishes; wait_idle relies on it"
+    )]
     pub(super) async fn reset_sysproxy(&self) -> Result<()> {
         if self
             .reset_sysproxy
@@ -536,16 +506,16 @@ impl Sysopt {
         {
             return Ok(());
         }
-        defer! {
+        let _reset_sysproxy = DropGuard::new((), |()| {
             self.reset_sysproxy.store(false, Ordering::SeqCst);
-        }
-        let _lock = self.update_lock.lock().await;
-        let _guard_operation = self.guard_operation_lock.lock().await;
-        let drained = self.stop_proxy_guard_locked().await;
+        });
+        let mut proxy_state = self.proxy_state_lock.lock().await;
+        let guard = self.guard.lock().await;
+        let drained = Self::drain_guard(&guard).await;
 
         // 直接关闭所有代理
         let (sys, auto) = {
-            let (sys, auto) = &mut *self.inner_proxy.write();
+            let (sys, auto) = &mut *proxy_state;
             sys.enable = false;
             auto.enable = false;
             (sys.clone(), auto.clone())
@@ -562,7 +532,7 @@ impl Sysopt {
         disable_until_the_last_write_is_ours(
             drained,
             || disable_all_proxies(sys.clone(), auto.clone()),
-            || self.stop_proxy_guard_locked(),
+            || Self::drain_guard(&guard),
         )
         .await
     }

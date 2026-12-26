@@ -1,0 +1,13 @@
+{
+  "configRoots": [
+    "Library/Application Support/io.github.assassin321.clash-meta",
+    "Library/Application Support/io.github.assassin321.clash-meta.dev"
+  ],
+  "configDirectories": ["profiles"],
+  "configExtensions": [".yaml", ".yml", ".json", ".js"],
+  "processNames": {
+    "app": "clash-meta",
+    "core": "clash-mihomo",
+    "service": "clash-meta-service"
+  }
+}

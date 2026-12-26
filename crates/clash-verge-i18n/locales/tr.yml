@@ -29,11 +29,6 @@ notifications:
   appQuit:
     title: Çıkış Yapılmak Üzere
     body: Clash Meta kapanmak üzere.
-  updateReady:
-    title: Clash Meta Güncellemesi
-    body: Yeni bir sürüm (v{version}) indirildi ve kurulmaya hazır.
-    installNow: Şimdi Kur
-    later: Daha Sonra
 service:
   adminInstallPrompt: Clash Meta hizmetini kurmak için yönetici ayrıcalıkları gerekir.
   adminUninstallPrompt: Clash Meta hizmetini kaldırmak için yönetici ayrıcalıkları gerekir.

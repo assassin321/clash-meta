@@ -46,9 +46,8 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::update_proxy_chain_config_in_runtime,
             cmd::invoke_uwp_tool,
             cmd::copy_clash_env,
-            cmd::sync_tray_proxy_selection,
             cmd::record_selected_node,
-            cmd::forget_selected_node,
+            cmd::switch_proxy_node,
             cmd::save_dns_config,
             cmd::apply_dns_config,
             cmd::set_dns_override,
@@ -165,12 +164,6 @@ impl From<network_interface::NetworkInterface> for NetworkInterfaceView {
             mac_addr: interface.mac_addr,
         }
     }
-}
-
-#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
-pub struct DelayHistory {
-    pub time: String,
-    pub delay: u16,
 }
 
 fn platform_types() -> specta::Types {

@@ -52,7 +52,7 @@ pub async fn check_singleton() -> Result<SingletonDisposition> {
         .context("failed to initialize singleton lock")?;
     if !try_lock_instance(&lock).context("failed to acquire singleton lock")? {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        use crate::utils::retry::{RetryError, RetryPolicy, retry};
+        use clash_verge_task::retry::{RetryError, RetryPolicy, retry};
         let secondary = retry(
             RetryPolicy::fixed(
                 std::num::NonZeroUsize::MIN.saturating_add(400),
@@ -121,7 +121,11 @@ async fn bind_primary_listener(preferred: Option<u16>) -> Result<tokio::net::Tcp
 }
 
 async fn notify_existing_instance(record: &InstanceRecord) -> bool {
-    let client = match ClientBuilder::new().timeout(Duration::from_millis(500)).build() {
+    let client = match ClientBuilder::new()
+        .no_proxy()
+        .timeout(Duration::from_millis(500))
+        .build()
+    {
         Ok(client) => client,
         Err(_) => return false,
     };
@@ -166,9 +170,6 @@ fn start_embedded_server(listener: tokio::net::TcpListener, token: String) {
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let _ = SHUTDOWN_SENDER.set(Mutex::new(Some(shutdown_tx)));
 
-    #[cfg(feature = "verge-dev")]
-    let auth = instance_auth(token);
-    #[cfg(not(feature = "verge-dev"))]
     let auth = instance_auth(token);
 
     let visible = warp::path!("commands" / "visible").and_then(|| async {

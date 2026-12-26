@@ -30,10 +30,8 @@ export const useProxyGroupHeaderLayout = () => {
       if (canceled || !operation.source || !operation.target) return
 
       const position = toolsOnLeft ? 'right' : 'left'
-      mutateMeta(
-        (prev) =>
-          prev ? { ...prev, proxy_group_tools_position: position } : prev,
-        false,
+      mutateMeta((prev) =>
+        prev ? { ...prev, proxy_group_tools_position: position } : prev,
       )
       try {
         await patchMeta({ proxy_group_tools_position: position })

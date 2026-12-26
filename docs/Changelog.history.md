@@ -1,3 +1,32 @@
+## v2.5.10
+
+<details>
+<summary><strong> 🐞 修复问题 </strong></summary>
+
+- 修复全局模式缺少 `GLOBAL` 策略组，无法单独选择全局出口
+- 修复服务模式下，SSH 节点的 `private-key` 使用私钥文件时内核无法启动
+- 修复服务模式下，内核更新的 GEO 数据库不会同步回应用目录，导致使用新分类的规则无法通过校验
+- 修复订阅的 DNS 配置变化后，「DNS 覆写」实际已关闭但开关仍显示开启且没有提示
+
+**🖥️ Windows**
+
+- Windows：修复安装程序重新安装或覆盖时未提示退出运行中应用，导致卸载报错或覆盖失败
+
+</details>
+
+<details>
+<summary><strong> ✨ 新增功能 </strong></summary>
+
+
+</details>
+
+<details>
+<summary><strong> 🚀 优化改进 </strong></summary>
+
+
+</details>
+
+
 ## v2.5.9
 
 - **Mihomo(Meta) 内核升级至 v1.19.33**
@@ -167,7 +196,7 @@
 
 </details>
 
-## v2.5.6
+## v2.5.5
 
 <details>
 <summary><strong> 🐞 修复问题 </strong></summary>
@@ -1135,14 +1164,14 @@
 
 1. **首页**
    - 修复 Direct 模式首页无法渲染
-   - 修复 首页启用轻量模式导致 ClashMeta 从托盘退出
+   - 修复 首页启用轻量模式导致 ClashMetaRev 从托盘退出
    - 修复 系统代理标识判断不准的问题
    - 修复 系统代理地址错误的问题
    - 代理模式“多余的切换动画”
 2. **系统**
    - 修复 MacOS 无法使用快捷键粘贴/选择/复制订阅地址。
    - 修复 代理端口设置同步问题。
-   - 修复 Linux 无法与 Mihomo 核心 和 ClashMeta 服务通信
+   - 修复 Linux 无法与 Mihomo 核心 和 ClashMetaRev 服务通信
 3. **界面**
    - 修复 连接详情卡没有跟随主题色
 4. **轻量模式**
@@ -1156,7 +1185,7 @@
    - 新增托盘进入轻量模式支持
    - 新增进入轻量模式快捷键支持
 3. **系统**
-   - 在 ClashMeta 对 Mihomo 进行操作时，总是尝试确保两者运行
+   - 在 ClashMetaRev 对 Mihomo 进行操作时，总是尝试确保两者运行
    - 服务器模式下启动mihomo内核的时候查找并停止其他已经存在的内核进程，防止内核假死等问题带来的通信失败
 4. **托盘**
    - 新增 MacOS 启用托盘速率显示时，可选隐藏托盘图标显示
@@ -2068,7 +2097,7 @@
 
 ### Bugs Fixes
 
-- Windows 下更新时无法覆盖 `clash-meta-service.exe`的问题(需要卸载重装一次服务，下次更新生效)
+- Windows 下更新时无法覆盖 `clash-verge-service.exe`的问题(需要卸载重装一次服务，下次更新生效)
 - 窗口最大化按钮变化问题
 - 窗口尺寸保存错误问题
 - 复制环境变量类型无法切换问题

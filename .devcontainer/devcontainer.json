@@ -1,14 +1,14 @@
 {
   "name": "Clash Meta Development Environment",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu26.04",
 
   "features": {
     "ghcr.io/devcontainers/features/node:2": {
-      "version": "26.13.0",
-      "pnpmVersion": "12.16.1"
+      "version": "26.15.0",
+      "pnpmVersion": "12.29.0"
     },
     "ghcr.io/devcontainers/features/rust:1": {
-      "version": "1.99.1",
+      "version": "1.100.1",
       "profile": "default"
     },
     "ghcr.io/devcontainers/features/git:1": {},
@@ -29,7 +29,6 @@
         "biomejs.biome"
       ],
       "settings": {
-        "rust-analyzer.cargo.features": ["verge-dev"],
         "rust-analyzer.check.command": "clippy",
         "editor.formatOnSave": true,
         "editor.defaultFormatter": "biomejs.biome",

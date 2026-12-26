@@ -1,5 +1,5 @@
 {
-  "version": "2.5.7",
+  "version": "2.5.8",
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
     "active": true,
@@ -33,9 +33,9 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg4MUU4MTcxRTFBRjE1RDQKUldUVUZhL2hjWUVlaUpiSW93NFd1c0VnSUhndFFvWlp3RE1DdFFBemJUVlFiTEUwS0kxTkJOSS8K",
       "endpoints": [
+        "https://github.com/assassin321/clash-meta/releases/download/updater/update.json",
         "https://update.hwdns.net/https://github.com/assassin321/clash-meta/releases/download/updater/update-proxy.json",
-        "https://gh-proxy.org/https://github.com/assassin321/clash-meta/releases/download/updater/update-proxy.json",
-        "https://github.com/assassin321/clash-meta/releases/download/updater/update.json"
+        "https://gh-proxy.org/https://github.com/assassin321/clash-meta/releases/download/updater/update-proxy.json"
       ],
       "windows": {
         "installMode": "passive"

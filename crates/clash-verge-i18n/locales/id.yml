@@ -29,11 +29,6 @@ notifications:
   appQuit:
     title: Akan Keluar
     body: Clash Meta akan keluar.
-  updateReady:
-    title: Clash Meta Update
-    body: A new version (v{version}) has been downloaded and is ready to install.
-    installNow: Install Now
-    later: Later
 service:
   adminInstallPrompt: Menginstal layanan Clash Meta memerlukan hak administrator.
   adminUninstallPrompt: Menghapus instalasi layanan Clash Meta memerlukan hak administrator.
