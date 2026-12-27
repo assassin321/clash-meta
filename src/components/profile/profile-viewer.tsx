@@ -35,7 +35,7 @@ export interface ProfileViewerRef {
 type ProfileViewerProps = Props & { ref?: Ref<ProfileViewerRef> }
 
 // 同后端 constants::profile::MIN_UPDATE_INTERVAL
-const MIN_UPDATE_INTERVAL = 360
+const MIN_UPDATE_INTERVAL = 1440
 
 export function ProfileViewer({ onChange, ref }: ProfileViewerProps) {
   const { t } = useTranslation()
@@ -375,7 +375,7 @@ export function ProfileViewer({ onChange, ref }: ProfileViewerProps) {
               const tooFrequent =
                 Number.isFinite(interval) &&
                 interval > 0 &&
-                interval < MIN_UPDATE_INTERVAL
+                interval < 60
 
               return (
                 <TextField

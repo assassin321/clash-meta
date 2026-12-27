@@ -51,7 +51,7 @@ pub mod timing {
 
 pub mod profile {
     /// Floor, in minutes, for how often a profile may auto-update (24 hours).
-    pub const MIN_UPDATE_INTERVAL: u64 = 360;
+    pub const MIN_UPDATE_INTERVAL: u64 = 1440;
 }
 
 pub mod files {

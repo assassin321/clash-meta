@@ -2,6 +2,8 @@
   <img src="../src-tauri/icons/icon.png" alt="Clash" width="128" />
 </h1>
 
+<h1 align="center">Clash Meta</h1>
+
 <h3 align="center">
   یک رابط کاربری گرافیکی Clash Meta که با <a href="https://github.com/tauri-apps/tauri">Tauri</a> ساخته شده است.
 </h3>

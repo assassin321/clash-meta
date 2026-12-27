@@ -648,6 +648,15 @@ fn build_tray_menu(
         hotkeys.get("open_or_close_dashboard").copied(),
     )?;
 
+    let lightweight_mode = &CheckMenuItem::with_id(
+        app_handle,
+        MenuIds::LIGHTWEIGHT_MODE,
+        &texts.lightweight_mode,
+        true,
+        options.is_lightweight_mode,
+        hotkeys.get("entry_lightweight_mode").copied(),
+    )?;
+
     let rule_mode = &CheckMenuItem::with_id(
         app_handle,
         MenuIds::RULE_MODE,
@@ -742,15 +751,6 @@ fn build_tray_menu(
         &texts.close_all_connections,
         true,
         None::<&str>,
-    )?;
-
-    let lightweight_mode = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::LIGHTWEIGHT_MODE,
-        &texts.lightweight_mode,
-        true,
-        options.is_lightweight_mode,
-        hotkeys.get("entry_lightweight_mode").copied(),
     )?;
 
     let copy_env = &MenuItem::with_id(app_handle, MenuIds::COPY_ENV, &texts.copy_env, true, None::<&str>)?;
@@ -931,6 +931,13 @@ fn on_menu_event(_: &AppHandle, event: MenuEvent) {
                     WindowManager::show_main_window().await;
                 };
             }
+            MenuIds::LIGHTWEIGHT_MODE => {
+                if !is_in_lightweight_mode() {
+                    lightweight::entry_lightweight_mode().await;
+                } else {
+                    lightweight::exit_lightweight_mode().await;
+                }
+            }
             MenuIds::SYSTEM_PROXY => {
                 let _ = feat::toggle_system_proxy().await;
             }
@@ -968,13 +975,6 @@ fn on_menu_event(_: &AppHandle, event: MenuEvent) {
             }
             MenuIds::RESTART_CLASH => feat::restart_clash_core().await,
             MenuIds::RESTART_APP => feat::restart_app().await,
-            MenuIds::LIGHTWEIGHT_MODE => {
-                if !is_in_lightweight_mode() {
-                    lightweight::entry_lightweight_mode().await;
-                } else {
-                    lightweight::exit_lightweight_mode().await;
-                }
-            }
             MenuIds::EXIT => {
                 feat::quit().await;
             }

@@ -88,15 +88,15 @@ interface HomeCardsSettings {
 
 const DEFAULT_HOME_CARDS: HomeCardsSettings = {
   info: false,
-  profile: true,
-  proxy: true,
+  profile: false,
+  proxy: false,
   network: true,
   mode: true,
-  traffic: true,
+  traffic: false,
   clashinfo: true,
   systeminfo: true,
-  test: true,
-  ip: true,
+  test: false,
+  ip: false,
 }
 
 const serializeCardFlags = (cards: HomeCardsSettings) =>
